@@ -1,5 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
+import { retrieve } from './retrieve.js';
+import { embedTexts } from './embed.js';
 import { chat, LLMError,chatStream } from './llm.js';
 import { STORE_SYSTEM_PROMPT,FEW_SHOT } from './prompts.js';
 import { classifyMessage } from './classify.js';
@@ -113,6 +115,21 @@ app.post('/chat/stream', async (req, res) => {
   }
 });
 
+if (process.env.NODE_ENV !== 'production') {
+  app.get('/debug/search', async (req, res, next) => {
+    try {
+      const q = String(req.query.q ?? '').trim();
+      if (!q) return res.status(400).json({ error: 'q is required' });
+      if (q.length > 300) return res.status(400).json({ error: 'q is too long (max 300 characters)' });
+
+      const results = await retrieve(q, { limit: 3 });
+      res.json({ question: q, results });
+    } catch (err) {
+      next(err);
+    }
+  });
+}
+
 app.post('/classify', async (req, res, next) => {
   try {
     const { message } = req.body ?? {};
@@ -147,4 +164,9 @@ app.use((err, req, res, next) => {
 
 const PORT = process.env.PORT || 3000;
 await connectDB();
+
+console.log('Loading embedding model...');
+await embedTexts(['warm up'], 'query');
+console.log('Embedding model ready');
+
 app.listen(PORT, () => console.log(`Server running on http://localhost:${PORT}`));
