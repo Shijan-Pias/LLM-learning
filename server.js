@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { prepareRag } from './rag.js';
 import express from 'express';
 import { retrieve } from './retrieve.js';
 import { embedTexts } from './embed.js';
@@ -9,6 +10,8 @@ import { randomUUID } from 'node:crypto';
 import { connectDB } from './db.js';
 import { getHistory, appendMessages } from './conversations.js';
 import { trimHistory } from './history.js';
+import { adminRouter } from './adminRoutes.js';
+import { IngestError } from './ingestText.js';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function resolveSessionId(incoming) {
@@ -86,15 +89,26 @@ app.post('/chat/stream', async (req, res) => {
   const send = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
 
   try {
-    const history = await getHistory(sessionId);
-    const userMsg = { role: 'user', content: message.trim() };
+   const history = await getHistory(sessionId);
+const userMsg = { role: 'user', content: message.trim() };
 
-    let full = '';
-    for await (const piece of chatStream({
-      system: STORE_SYSTEM_PROMPT,
-      messages: [...FEW_SHOT, ...trimHistory(history, 12), userMsg],
-      signal: controller.signal,
-    })) {
+const { system, messages, chunks } = await prepareRag(userMsg.content, history);
+
+send({
+  sources: chunks.map((c, i) => ({
+    n: i + 1,
+    chunkIndex: c.chunkIndex,
+    score: Number(c.score.toFixed(3)),
+    snippet: c.text.slice(0, 160),
+  })),
+});
+
+let full = '';
+for await (const piece of chatStream({
+  system,
+  messages,
+  signal: controller.signal,
+})) {
       full += piece;
       send({ delta: piece });
     }
@@ -148,11 +162,24 @@ app.post('/classify', async (req, res, next) => {
   }
 });
 
+app.use('/admin', adminRouter);
+
 app.use((err, req, res, next) => {
   if (err.type === 'entity.parse.failed') {
     return res.status(400).json({ error: 'Invalid JSON body' });
   }
+  if (err.code === 'LIMIT_FILE_SIZE') {
+    return res.status(413).json({ error: 'File too large (max 200 KB)' });
+  }
+  if (err.code === 'LIMIT_UNEXPECTED_FILE') {
+    return res.status(400).json({ error: 'Unexpected file field. Use the field name "file"' });
+  }
+  if (err instanceof IngestError) {
+    return res.status(400).json({ error: err.message });
+  }
+
   console.error('Error:', err.name, err.status, err.message);
+
   if (err instanceof LLMError) {
     const status = err.status === 429 ? 429 : 502;
     return res.status(status).json({
