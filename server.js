@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { prepareRag } from './rag.js';
+import { prepareRag, extractCitations, stripCitations, MIN_SCORE, REFUSAL_MESSAGE } from './rag.js';
 import express from 'express';
 import { retrieve } from './retrieve.js';
 import { embedTexts } from './embed.js';
@@ -88,27 +88,36 @@ app.post('/chat/stream', async (req, res) => {
 
   const send = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
 
-  try {
-   const history = await getHistory(sessionId);
-const userMsg = { role: 'user', content: message.trim() };
+   try {
+    const history = await getHistory(sessionId);
+    const userMsg = { role: 'user', content: message.trim() };
 
-const { system, messages, chunks } = await prepareRag(userMsg.content, history);
+    const prep = await prepareRag(userMsg.content, history);
 
-send({
-  sources: chunks.map((c, i) => ({
-    n: i + 1,
-    chunkIndex: c.chunkIndex,
-    score: Number(c.score.toFixed(3)),
-    snippet: c.text.slice(0, 160),
-  })),
-});
+    // সীমার নিচে: AI না ডেকেই উত্তর
+    if (prep.refused) {
+      send({ sources: [] });
+      send({ delta: REFUSAL_MESSAGE });
+      await appendMessages(sessionId, [userMsg, { role: 'assistant', content: REFUSAL_MESSAGE }]);
+      send({ done: true, sessionId, cited: [] });
+      return res.end();
+    }
 
-let full = '';
-for await (const piece of chatStream({
-  system,
-  messages,
-  signal: controller.signal,
-})) {
+    send({
+      sources: prep.chunks.map((c, i) => ({
+        n: i + 1,
+        chunkIndex: c.chunkIndex,
+        score: Number(c.score.toFixed(3)),
+        snippet: c.text.slice(0, 160),
+      })),
+    });
+
+    let full = '';
+    for await (const piece of chatStream({
+      system: prep.system,
+      messages: prep.messages,
+      signal: controller.signal,
+    })) {
       full += piece;
       send({ delta: piece });
     }
@@ -118,8 +127,14 @@ for await (const piece of chatStream({
       return res.end();
     }
 
-    await appendMessages(sessionId, [userMsg, { role: 'assistant', content: full }]);
-    send({ done: true, sessionId });
+    const cited = extractCitations(full, prep.chunks.length);
+
+    await appendMessages(sessionId, [
+      userMsg,
+      { role: 'assistant', content: stripCitations(full) },
+    ]);
+
+    send({ done: true, sessionId, cited });
     res.end();
   } catch (err) {
     if (controller.signal.aborted) return; // ব্যবহারকারী নিজেই চলে গেছে
@@ -190,6 +205,7 @@ app.use((err, req, res, next) => {
 });
 
 const PORT = process.env.PORT || 3000;
+console.log('RAG min score:', MIN_SCORE, MIN_SCORE === 0 ? '(সতর্কতা: সীমা বন্ধ)' : '');
 await connectDB();
 
 console.log('Loading embedding model...');
