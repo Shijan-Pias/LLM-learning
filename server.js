@@ -1,5 +1,6 @@
 import 'dotenv/config';
-import { prepareRag, extractCitations, stripCitations, MIN_SCORE, REFUSAL_MESSAGE } from './rag.js';
+import { prepareRag, extractCitations, stripCitations, MIN_SCORE} from './rag.js';
+import { streamWithTools } from './toolStream.js';
 import express from 'express';
 import { retrieve } from './retrieve.js';
 import { embedTexts } from './embed.js';
@@ -88,20 +89,11 @@ app.post('/chat/stream', async (req, res) => {
 
   const send = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
 
-   try {
+       try {
     const history = await getHistory(sessionId);
     const userMsg = { role: 'user', content: message.trim() };
 
-    const prep = await prepareRag(userMsg.content, history);
-
-    // সীমার নিচে: AI না ডেকেই উত্তর
-    if (prep.refused) {
-      send({ sources: [] });
-      send({ delta: REFUSAL_MESSAGE });
-      await appendMessages(sessionId, [userMsg, { role: 'assistant', content: REFUSAL_MESSAGE }]);
-      send({ done: true, sessionId, cited: [] });
-      return res.end();
-    }
+    const prep = await prepareAgentTurn(userMsg.content, history);
 
     send({
       sources: prep.chunks.map((c, i) => ({
@@ -113,13 +105,20 @@ app.post('/chat/stream', async (req, res) => {
     });
 
     let full = '';
-    for await (const piece of chatStream({
+    let toolCount = 0;
+
+    for await (const ev of streamWithTools({
       system: prep.system,
       messages: prep.messages,
       signal: controller.signal,
     })) {
-      full += piece;
-      send({ delta: piece });
+      if (ev.type === 'delta') {
+        full += ev.text;
+        send({ delta: ev.text });
+      } else if (ev.type === 'tool') {
+        toolCount++;
+        send({ tool: { name: ev.name, ok: ev.ok, round: ev.round } });
+      }
     }
 
     if (!full.trim()) {
@@ -128,6 +127,7 @@ app.post('/chat/stream', async (req, res) => {
     }
 
     const cited = extractCitations(full, prep.chunks.length);
+    console.log(`turn: chunks=${prep.chunks.length}, tools=${toolCount}, cited=${cited.length}`);
 
     await appendMessages(sessionId, [
       userMsg,
