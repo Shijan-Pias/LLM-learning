@@ -1,6 +1,8 @@
 import { z } from 'zod';
-import { Order } from './models/Order.js';
+import { Order } from './models/order.js';
+import { makeLimiter } from './rateLimit.js';
 
+const missCounter = makeLimiter({ windowMs: 10 * 60_000, max: 5 });
 const GetOrderArgs = z
   .object({ order_id: z.string().trim().regex(/^ORD-\d{4}$/) })
   .strict();
@@ -31,7 +33,16 @@ async function getOrderStatus(args, ctx) {
     customerId: ctx.customerId,
   }).lean();
 
-  if (!o) return { found: false }; // নেই বা অন্যের: একই উত্তর
+    if (!o) {
+    const m = missCounter.hit(ctx.customerId);
+    if (!m.allowed) {
+      console.warn('[security] repeated order lookups with no match', {
+        customerId: ctx.customerId,
+        misses: m.count,
+      });
+    }
+    return { found: false };
+  }
 
   return {
     found: true,

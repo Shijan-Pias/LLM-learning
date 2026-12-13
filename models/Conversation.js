@@ -12,6 +12,7 @@ const MessageSchema = new mongoose.Schema(
 const ConversationSchema = new mongoose.Schema(
   {
     sessionId: { type: String, required: true, unique: true, index: true },
+    customerId: { type: String, default: null, index: true },
     messages: { type: [MessageSchema], default: [] },
   },
   { timestamps: true }

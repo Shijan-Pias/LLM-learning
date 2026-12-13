@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { makeLimiter } from './rateLimit.js';
 import { Product } from './models/Product.js';
 import { orderToolDefinitions, orderTools } from './orderTools.js';
 
@@ -67,6 +68,7 @@ export const toolDefinitions = [
 const publicTools = {
   find_products: { schema: FindProductsArgs, run: findProducts },
 };
+const orderLimiter = makeLimiter({ windowMs: 60_000, max: 20 });
 
 export function getToolDefinitions(ctx = {}) {
   const loggedIn = typeof ctx.customerId === 'string' && ctx.customerId.length > 0;
@@ -83,6 +85,12 @@ export async function runTool(name, rawArgs, ctx = {}) {
   }
 
   const tool = isPublic ? publicTools[name] : orderTools[name];
+    if (isOrder) {
+    const lim = orderLimiter.hit(ctx.customerId);
+    if (!lim.allowed) {
+      return { ok: false, error: 'Too many order lookups. Please try again in a minute.' };
+    }
+  }
 
   let args;
   try {

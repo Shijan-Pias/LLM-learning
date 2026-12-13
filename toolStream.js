@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { toolDefinitions, runTool } from './tools.js';
+import { getToolDefinitions, runTool } from './tools.js';
 import { LLMError } from './llm.js';
 
 const API_URL = 'https://api.groq.com/openai/v1/chat/completions';
@@ -9,11 +9,11 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const SORRY =
   'দুঃখিত, এই মুহূর্তে উত্তর তৈরি করতে পারছি না। দয়া করে আবার চেষ্টা করুন।';
 
-async function openStream(messages, signal) {
+async function openStream(messages,tools, signal) {
   const body = {
     model: MODEL,
     messages,
-    tools: toolDefinitions,
+    tools,
     tool_choice: 'auto',
     temperature: 0.2,
     max_completion_tokens: 1500,
@@ -92,11 +92,12 @@ async function* readRound(res, collected) {
   }
 }
 
-export async function* streamWithTools({ system, messages, signal, maxRounds = 3 }) {
+export async function* streamWithTools({ system, messages, signal, maxRounds = 3,ctx = {} }) {
   const convo = [{ role: 'system', content: system }, ...messages];
+  const toolList = getToolDefinitions(ctx);
 
   for (let round = 1; round <= maxRounds; round++) {
-    const res = await openStream(convo, signal);
+    const res = await openStream(convo, toolList, signal);
     const collected = [];
 
     for await (const piece of readRound(res, collected)) {
@@ -113,7 +114,7 @@ export async function* streamWithTools({ system, messages, signal, maxRounds = 3
 
     for (const call of calls) {
       const name = call.function.name;
-      const out = await runTool(name, call.function.arguments);
+      const out = await runTool(name, call.function.arguments,ctx);
 
       yield { type: 'tool', round, name, ok: out.ok };
 
