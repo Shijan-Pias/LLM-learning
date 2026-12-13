@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { toolDefinitions, runTool } from './tools.js';
+import { toolDefinitions, getToolDefinitions, runTool } from './tools.js';
 
 const API_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
@@ -38,12 +38,13 @@ async function callGroq(messages,tools) {
   }
 }
 
-export async function chatWithTools({ system, messages, maxRounds = 3 ,tools = toolDefinitions, run = runTool}) {
+export async function chatWithTools({ system, messages, maxRounds = 3, ctx = {}, tools, run = runTool}) {
+  const toolList = tools ?? getToolDefinitions(ctx);
   const convo = [{ role: 'system', content: system }, ...messages];
   const toolLog = [];
 
   for (let round = 0; round < maxRounds; round++) {
-    const choice = await callGroq(convo,tools);
+    const choice = await callGroq(convo,toolList);
     const msg = choice.message;
 
     if (!msg.tool_calls?.length) {
@@ -54,7 +55,7 @@ export async function chatWithTools({ system, messages, maxRounds = 3 ,tools = t
 
     for (const call of msg.tool_calls) {
       const name = call.function.name;
-      const out = await run(name, call.function.arguments);
+      const out = await run(name, call.function.arguments,ctx);
 
       toolLog.push({ round: round + 1, name, args: call.function.arguments, ok: out.ok, result: out.ok ? out.data : out.error });
 

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Product } from './models/Product.js';
+import { orderToolDefinitions, orderTools } from './orderTools.js';
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -63,13 +64,25 @@ export const toolDefinitions = [
   },
 ];
 
-const registry = {
+const publicTools = {
   find_products: { schema: FindProductsArgs, run: findProducts },
 };
 
-export async function runTool(name, rawArgs) {
-  const tool = registry[name];
-  if (!tool) return { ok: false, error: `Unknown tool: ${name}` };
+export function getToolDefinitions(ctx = {}) {
+  const loggedIn = typeof ctx.customerId === 'string' && ctx.customerId.length > 0;
+  return loggedIn ? [...toolDefinitions, ...orderToolDefinitions] : toolDefinitions;
+}
+
+export async function runTool(name, rawArgs, ctx = {}) {
+  const isPublic = Object.hasOwn(publicTools, name);
+  const isOrder = Object.hasOwn(orderTools, name);
+  if (!isPublic && !isOrder) return { ok: false, error: `Unknown tool: ${name}` };
+
+  if (isOrder && (typeof ctx.customerId !== 'string' || !ctx.customerId)) {
+    return { ok: false, error: 'Login required for this tool' };
+  }
+
+  const tool = isPublic ? publicTools[name] : orderTools[name];
 
   let args;
   try {
@@ -87,7 +100,7 @@ export async function runTool(name, rawArgs) {
   }
 
   try {
-    const data = await tool.run(parsed.data);
+    const data = await tool.run(parsed.data, ctx);
     return { ok: true, data };
   } catch (err) {
     console.error('Tool error:', name, err.message);
