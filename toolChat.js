@@ -5,7 +5,7 @@ const API_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function callGroq(messages) {
+async function callGroq(messages,tools) {
   for (let attempt = 0; attempt <= 3; attempt++) {
     const res = await fetch(API_URL, {
       method: 'POST',
@@ -16,7 +16,7 @@ async function callGroq(messages) {
       body: JSON.stringify({
         model: MODEL,
         messages,
-        tools: toolDefinitions,
+        tools,
         tool_choice: 'auto',
         temperature: 0,
         max_completion_tokens: 1500,
@@ -38,12 +38,12 @@ async function callGroq(messages) {
   }
 }
 
-export async function chatWithTools({ system, messages, maxRounds = 3 }) {
+export async function chatWithTools({ system, messages, maxRounds = 3 ,tools = toolDefinitions, run = runTool}) {
   const convo = [{ role: 'system', content: system }, ...messages];
   const toolLog = [];
 
   for (let round = 0; round < maxRounds; round++) {
-    const choice = await callGroq(convo);
+    const choice = await callGroq(convo,tools);
     const msg = choice.message;
 
     if (!msg.tool_calls?.length) {
@@ -54,7 +54,7 @@ export async function chatWithTools({ system, messages, maxRounds = 3 }) {
 
     for (const call of msg.tool_calls) {
       const name = call.function.name;
-      const out = await runTool(name, call.function.arguments);
+      const out = await run(name, call.function.arguments);
 
       toolLog.push({ round: round + 1, name, args: call.function.arguments, ok: out.ok, result: out.ok ? out.data : out.error });
 
