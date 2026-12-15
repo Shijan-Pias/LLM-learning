@@ -9,16 +9,18 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const SORRY =
   'দুঃখিত, এই মুহূর্তে উত্তর তৈরি করতে পারছি না। দয়া করে আবার চেষ্টা করুন।';
 
-async function openStream(messages,tools, signal) {
+export async function openStream(messages,tools, signal) {
   const body = {
     model: MODEL,
     messages,
-    tools,
-    tool_choice: 'auto',
     temperature: 0.2,
     max_completion_tokens: 1500,
     stream: true,
   };
+  if (tools?.length) {
+    body.tools = tools;
+    body.tool_choice = 'auto';
+  }
 
   for (let attempt = 0; attempt <= 3; attempt++) {
     let res;
@@ -54,7 +56,7 @@ async function openStream(messages,tools, signal) {
 
 
 // লেখার টুকরো yield করে; tool-এর টুকরো `collected` তালিকায় জমায়
-async function* readRound(res, collected) {
+export async function* readRound(res, collected, stats = {}) {
   const decoder = new TextDecoder();
   let buffer = '';
 
@@ -75,6 +77,8 @@ async function* readRound(res, collected) {
       } catch {
         continue;
       }
+            const usage = json.usage ?? json.x_groq?.usage;
+      if (usage) stats.usage = usage;
 
       const delta = json.choices?.[0]?.delta;
       if (!delta) continue;

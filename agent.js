@@ -14,7 +14,7 @@ const DEFAULTS = {
   wrapUp: true,
 };
 
-const DUP_NOTE =
+export const DUP_NOTE =
   'You already made this exact call. Do not repeat it. Use this result, or change your input.';
 
 function stable(v) {
@@ -25,7 +25,7 @@ function stable(v) {
   return v;
 }
 
-function keyOf(name, rawArgs) {
+export function keyOf(name, rawArgs) {
   try {
     return `${name}:${JSON.stringify(stable(JSON.parse(rawArgs || '{}')))}`;
   } catch {
@@ -86,16 +86,15 @@ async function callModel(messages, tools, signal) {
   }
 }
 
-const SORRY = 'দুঃখিত, এই মুহূর্তে কাজটা পুরো শেষ করতে পারছি না। দয়া করে আবার চেষ্টা করুন।';
+export const SORRY = 'দুঃখিত, এই মুহূর্তে কাজটা পুরো শেষ করতে পারছি না। দয়া করে আবার চেষ্টা করুন।';
 
-async function writeWrapUp(modelFn, task, trace, reason) {
-  const facts = trace
-    .flatMap((s) => s.calls)
+export function wrapUpMessages(task, calls, reason) {
+  const facts = calls
     .map((c) => `- ${c.name}(${c.args}) => ${c.ok ? JSON.stringify(c.result) : `ERROR: ${c.result}`}`)
     .join('\n')
     .slice(0, 6000);
 
-  const messages = [
+  return [
     {
       role: 'system',
       content:
@@ -110,7 +109,10 @@ async function writeWrapUp(modelFn, task, trace, reason) {
       content: `Customer task: ${task}\n\nStopped because: ${reason}\n\nFacts found so far:\n${facts || '(none)'}`,
     },
   ];
+}
 
+async function writeWrapUp(modelFn, task, trace, reason) {
+  const messages = wrapUpMessages(task, trace.flatMap((s) => s.calls), reason);
   const resp = await modelFn(messages, [], AbortSignal.timeout(20000));
   return { text: resp.choice.message.content ?? '', usage: resp.usage };
 }

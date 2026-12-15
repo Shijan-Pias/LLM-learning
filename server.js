@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { prepareAgentTurn, extractCitations, stripCitations, MIN_SCORE } from './rag.js';
-import { streamWithTools } from './toolStream.js';
+import { streamAgent } from './agentStream.js';
+import { agentConfig } from './agentConfig.js';
 import express from 'express';
 import { retrieve } from './retrieve.js';
 import { embedTexts } from './embed.js';
@@ -28,6 +29,21 @@ app.use(express.json({ limit: '10kb' }));
 
 const chatLimiter = makeLimiter({ windowMs: 60_000, max: 20 });
 
+const activeRuns = new Map();
+
+function acquireRun(key, max) {
+  const n = activeRuns.get(key) ?? 0;
+  if (n >= max) return false;
+  activeRuns.set(key, n + 1);
+  return true;
+}
+
+function releaseRun(key) {
+  const n = (activeRuns.get(key) ?? 1) - 1;
+  if (n <= 0) activeRuns.delete(key);
+  else activeRuns.set(key, n);
+}
+
 function authenticate(req) {
   const header = req.get('authorization');
   if (!header) return { customerId: null }; // অতিথি
@@ -54,9 +70,10 @@ app.post('/chat/stream', async (req, res) => {
   }
   const customerId = auth.customerId;
   const ctx = customerId ? { customerId } : {};
+  const who = customerId ? `u:${customerId}` : `ip:${req.ip}`;
 
-  // ২. ঘোরা-সীমা (পরিচয় থাকলে ক্রেতা, নইলে IP)
-  const rl = chatLimiter.hit(customerId ? `u:${customerId}` : `ip:${req.ip}`);
+  // ২. ঘোরা-সীমা
+  const rl = chatLimiter.hit(who);
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfter));
     return res.status(429).json({ error: 'Too many requests, please slow down' });
@@ -80,9 +97,21 @@ app.post('/chat/stream', async (req, res) => {
     return res.status(500).json({ error: 'Internal server error' });
   }
 
-  // এখান থেকে stream শুরু (এরপর আর status কোড বদলানো যায় না)
+  // ৫. একসাথে-চলা কাজের সীমা
+  if (!acquireRun(who, agentConfig.maxConcurrentPerUser)) {
+    return res.status(429).json({ error: 'You already have requests in progress. Please wait for them to finish.' });
+  }
+
+  // এখান থেকে stream শুরু
   const controller = new AbortController();
-  res.on('close', () => controller.abort());
+  let released = false;
+  res.on('close', () => {
+    controller.abort();
+    if (!released) {
+      released = true;
+      releaseRun(who);
+    }
+  });
 
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -108,21 +137,32 @@ app.post('/chat/stream', async (req, res) => {
 
     let full = '';
     let toolCount = 0;
+    let endInfo = null;
 
-    for await (const ev of streamWithTools({
+    for await (const ev of streamAgent({
       system: prep.system,
       messages: prep.messages,
-      signal: controller.signal,
+      task: userMsg.content,
       ctx,
+      signal: controller.signal,
     })) {
-      if (ev.type === 'delta') {
+      if (ev.type === 'step') {
+        send({ step: { n: ev.n, max: ev.max } });
+      } else if (ev.type === 'delta') {
         full += ev.text;
         send({ delta: ev.text });
       } else if (ev.type === 'tool') {
         toolCount++;
-        send({ tool: { name: ev.name, ok: ev.ok, round: ev.round } });
+        send({ tool: { name: ev.name, ok: ev.ok, round: ev.step, cached: ev.cached } });
+      } else if (ev.type === 'stop') {
+        send({ stop: { reason: ev.reason } });
+      } else if (ev.type === 'end') {
+        endInfo = ev;
       }
     }
+
+    // ব্যবহারকারী চলে গেছে: কিছুই সংরক্ষণ করি না
+    if (controller.signal.aborted) return;
 
     if (!full.trim()) {
       send({ error: 'Empty reply from AI, please try again' });
@@ -130,8 +170,10 @@ app.post('/chat/stream', async (req, res) => {
     }
 
     const cited = extractCitations(full, prep.chunks.length);
+    const st = endInfo?.stats ?? {};
     console.log(
-      `turn: user=${customerId ?? 'guest'}, chunks=${prep.chunks.length}, tools=${toolCount}, cited=${cited.length}`
+      `turn: user=${customerId ?? 'guest'}, steps=${st.steps}, tools=${toolCount}, ` +
+        `tokens=${st.tokens}${st.tokensEstimated ? '(est)' : ''}, stop=${endInfo?.stopReason}, ${st.ms}ms`
     );
 
     await appendMessages(
@@ -140,7 +182,7 @@ app.post('/chat/stream', async (req, res) => {
       customerId
     );
 
-    send({ done: true, sessionId, cited });
+    send({ done: true, sessionId, cited, stopReason: endInfo?.stopReason ?? 'final' });
     res.end();
   } catch (err) {
     if (controller.signal.aborted) return;
