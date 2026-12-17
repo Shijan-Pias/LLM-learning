@@ -20,6 +20,8 @@ const OrderSchema = new mongoose.Schema(
       enum: ['placed', 'packed', 'shipped', 'delivered', 'cancelled'],
       required: true,
     },
+        cancelledAt: { type: Date, default: null },
+    cancelReason: { type: String, default: null },
     city: { type: String, required: true },
     deliveryAddress: { type: String, required: true }, // ব্যক্তিগত
     phone: { type: String, required: true },           // ব্যক্তিগত

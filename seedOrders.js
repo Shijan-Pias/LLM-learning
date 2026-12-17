@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { connectDB } from './db.js';
 import { Order } from './models/order.js';
+import { PendingAction } from './models/PendingAction.js';
 
 // সব নমুনা/নকল ডেটা। আসল নাম, ঠিকানা বা ফোন নয়।
 const ORDERS = [
@@ -29,10 +30,16 @@ const ORDERS = [
     items: [{ name: 'Binary Heart Tee (XL)', qty: 1, priceBdt: 700 }], totalBdt: 820,
     deliveryAddress: 'Road 2, Agrabad, Chittagong (sample)', phone: '01700000003',
   },
+    {
+    orderId: 'ORD-1006', customerId: 'cust_001', status: 'placed', city: 'Dhaka',
+    items: [{ name: 'Debug Mode Tee (M)', qty: 1, priceBdt: 600 }], totalBdt: 660,
+    deliveryAddress: 'House 12, Road 5, Dhanmondi, Dhaka (sample)', phone: '01700000001',
+  },
 ];
 
 await connectDB();
 await Order.deleteMany({});
+await PendingAction.deleteMany({});
 const created = await Order.insertMany(ORDERS);
 console.log(`${created.length} orders inserted`);
 await mongoose.disconnect();
