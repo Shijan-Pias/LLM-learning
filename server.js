@@ -1,34 +1,31 @@
 import 'dotenv/config';
+import express from 'express';
+import { LLMError } from './llm.js';
+import { connectDB } from './db.js';
+import { getHistory, appendMessages, ownedSessionId } from './conversations.js';
 import { prepareAgentTurn, extractCitations, stripCitations, MIN_SCORE } from './rag.js';
 import { streamAgent } from './agentStream.js';
 import { agentConfig } from './agentConfig.js';
-import express from 'express';
+import { classifyMessage } from './classify.js';
 import { retrieve } from './retrieve.js';
 import { embedTexts } from './embed.js';
-import { chat, LLMError,chatStream } from './llm.js';
-import { STORE_SYSTEM_PROMPT,FEW_SHOT } from './prompts.js';
-import { classifyMessage } from './classify.js';
-import { randomUUID } from 'node:crypto';
-import { connectDB } from './db.js';
-import { getHistory, appendMessages, ownedSessionId } from './conversations.js';
-import { trimHistory } from './history.js';
 import { adminRouter } from './adminRoutes.js';
 import { IngestError } from './ingestText.js';
 import { verifyToken, signToken } from './auth.js';
 import { makeLimiter } from './rateLimit.js';
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function resolveSessionId(incoming) {
-  return typeof incoming === 'string' && UUID_RE.test(incoming) ? incoming : randomUUID();
-}
+import { confirmAction, rejectAction } from './actions.js';
 
 const app = express();
-app.use(express.static('public'));
 app.use(express.json({ limit: '10kb' }));
+app.use(express.static('public'));
+
+// ---------- সাহায্যকারী ----------
 
 const chatLimiter = makeLimiter({ windowMs: 60_000, max: 20 });
+const classifyLimiter = makeLimiter({ windowMs: 60_000, max: 20 });
+const actionLimiter = makeLimiter({ windowMs: 60_000, max: 20 });
 
+// একজনের একসাথে-চলা কাজের সীমা (denial of wallet ঠেকাতে)
 const activeRuns = new Map();
 
 function acquireRun(key, max) {
@@ -44,9 +41,10 @@ function releaseRun(key) {
   else activeRuns.set(key, n);
 }
 
+// পরিচয় যাচাই: header নেই = অতিথি, header ভুয়া = invalid, ঠিক = ক্রেতা
 function authenticate(req) {
   const header = req.get('authorization');
-  if (!header) return { customerId: null }; // অতিথি
+  if (!header) return { customerId: null };
 
   const m = /^Bearer\s+(\S+)$/i.exec(header);
   const user = m ? verifyToken(m[1]) : null;
@@ -55,12 +53,54 @@ function authenticate(req) {
   return { customerId: user.customerId };
 }
 
-
+// ---------- সাধারণ route ----------
 
 app.get('/health', (req, res) => {
   res.json({ ok: true });
 });
 
+if (process.env.NODE_ENV !== 'production') {
+  app.get('/debug/search', async (req, res, next) => {
+    try {
+      const q = String(req.query.q ?? '').trim();
+      if (!q) return res.status(400).json({ error: 'q is required' });
+      if (q.length > 300) return res.status(400).json({ error: 'q is too long (max 300 characters)' });
+
+      const results = await retrieve(q, { limit: 3 });
+      res.json({ question: q, results });
+    } catch (err) {
+      next(err);
+    }
+  });
+}
+
+app.use('/admin', adminRouter);
+
+app.post('/classify', async (req, res, next) => {
+  try {
+    const rl = classifyLimiter.hit(`ip:${req.ip}`);
+    if (!rl.allowed) {
+      res.setHeader('Retry-After', String(rl.retryAfter));
+      return res.status(429).json({ error: 'Too many requests, please slow down' });
+    }
+
+    const { message } = req.body ?? {};
+
+    if (typeof message !== 'string' || !message.trim()) {
+      return res.status(400).json({ error: 'message is required (non-empty text)' });
+    }
+    if (message.length > 1000) {
+      return res.status(400).json({ error: 'message is too long (max 1000 characters)' });
+    }
+
+    const result = await classifyMessage(message.trim());
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------- chat (streaming agent) ----------
 
 app.post('/chat/stream', async (req, res) => {
   // ১. পরিচয় যাচাই
@@ -69,7 +109,8 @@ app.post('/chat/stream', async (req, res) => {
     return res.status(401).json({ error: 'Invalid or expired login' });
   }
   const customerId = auth.customerId;
-  const ctx = customerId ? { customerId } : {};
+  const proposals = []; // tool এখানে অনুমোদনের প্রস্তাব রাখে (শুধু সার্ভার ও UI-র পথ)
+  const ctx = customerId ? { customerId, proposals } : {};
   const who = customerId ? `u:${customerId}` : `ip:${req.ip}`;
 
   // ২. ঘোরা-সীমা
@@ -99,10 +140,12 @@ app.post('/chat/stream', async (req, res) => {
 
   // ৫. একসাথে-চলা কাজের সীমা
   if (!acquireRun(who, agentConfig.maxConcurrentPerUser)) {
-    return res.status(429).json({ error: 'You already have requests in progress. Please wait for them to finish.' });
+    return res
+      .status(429)
+      .json({ error: 'You already have requests in progress. Please wait for them to finish.' });
   }
 
-  // এখান থেকে stream শুরু
+  // এখান থেকে stream শুরু (এরপর আর status কোড বদলানো যায় না)
   const controller = new AbortController();
   let released = false;
   res.on('close', () => {
@@ -154,6 +197,8 @@ app.post('/chat/stream', async (req, res) => {
       } else if (ev.type === 'tool') {
         toolCount++;
         send({ tool: { name: ev.name, ok: ev.ok, round: ev.step, cached: ev.cached } });
+      } else if (ev.type === 'approval') {
+        send({ approval: ev.action });
       } else if (ev.type === 'stop') {
         send({ stop: { reason: ev.reason } });
       } else if (ev.type === 'end') {
@@ -173,7 +218,8 @@ app.post('/chat/stream', async (req, res) => {
     const st = endInfo?.stats ?? {};
     console.log(
       `turn: user=${customerId ?? 'guest'}, steps=${st.steps}, tools=${toolCount}, ` +
-        `tokens=${st.tokens}${st.tokensEstimated ? '(est)' : ''}, stop=${endInfo?.stopReason}, ${st.ms}ms`
+        `approvals=${proposals.length}, tokens=${st.tokens}${st.tokensEstimated ? '(est)' : ''}, ` +
+        `stop=${endInfo?.stopReason}, ${st.ms}ms`
     );
 
     await appendMessages(
@@ -192,6 +238,62 @@ app.post('/chat/stream', async (req, res) => {
   }
 });
 
+// ---------- অনুমোদন (বোতাম চাপলে এখানে আসে, AI-র কোনো পথ নেই) ----------
+
+const ACTION_HTTP = {
+  not_found: 404,
+  expired: 410,
+  in_progress: 409,
+  rejected: 409,
+  done: 409,
+  failed: 409,
+};
+
+function actionCustomer(req, res) {
+  const auth = authenticate(req);
+  if (auth.invalid || !auth.customerId) {
+    res.status(401).json({ error: 'Login required' });
+    return null;
+  }
+  const rl = actionLimiter.hit(`act:${auth.customerId}`);
+  if (!rl.allowed) {
+    res.setHeader('Retry-After', String(rl.retryAfter));
+    res.status(429).json({ error: 'Too many requests, please slow down' });
+    return null;
+  }
+  return auth.customerId;
+}
+
+app.post('/actions/:id/confirm', async (req, res, next) => {
+  try {
+    const customerId = actionCustomer(req, res);
+    if (!customerId) return;
+
+    const out = await confirmAction(customerId, req.params.id);
+    if (out.ok) return res.json(out);
+    return res
+      .status(ACTION_HTTP[out.code] ?? 400)
+      .json({ ok: false, code: out.code, message: out.message });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/actions/:id/reject', async (req, res, next) => {
+  try {
+    const customerId = actionCustomer(req, res);
+    if (!customerId) return;
+
+    const out = await rejectAction(customerId, req.params.id);
+    if (out.ok) return res.json(out);
+    return res.status(ACTION_HTTP[out.code] ?? 400).json({ ok: false, code: out.code });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------- ডেমো লগইন (শুধু লোকাল পরীক্ষার জন্য, ডিফল্টে বন্ধ) ----------
+
 if (process.env.NODE_ENV !== 'production' && process.env.ALLOW_DEV_LOGIN === '1') {
   const DEMO_CUSTOMERS = new Set(['cust_001', 'cust_002', 'cust_003']);
 
@@ -206,40 +308,7 @@ if (process.env.NODE_ENV !== 'production' && process.env.ALLOW_DEV_LOGIN === '1'
   console.log('⚠️  DEV LOGIN চালু (শুধু লোকাল পরীক্ষার জন্য, আসল সাইটে কখনও না)');
 }
 
-if (process.env.NODE_ENV !== 'production') {
-  app.get('/debug/search', async (req, res, next) => {
-    try {
-      const q = String(req.query.q ?? '').trim();
-      if (!q) return res.status(400).json({ error: 'q is required' });
-      if (q.length > 300) return res.status(400).json({ error: 'q is too long (max 300 characters)' });
-
-      const results = await retrieve(q, { limit: 3 });
-      res.json({ question: q, results });
-    } catch (err) {
-      next(err);
-    }
-  });
-}
-
-app.post('/classify', async (req, res, next) => {
-  try {
-    const { message } = req.body ?? {};
-
-    if (typeof message !== 'string' || !message.trim()) {
-      return res.status(400).json({ error: 'message is required (non-empty text)' });
-    }
-    if (message.length > 1000) {
-      return res.status(400).json({ error: 'message is too long (max 1000 characters)' });
-    }
-
-    const result = await classifyMessage(message.trim());
-    res.json(result);
-  } catch (err) {
-    next(err);
-  }
-});
-
-app.use('/admin', adminRouter);
+// ---------- error handler (সবসময় সবার শেষে) ----------
 
 app.use((err, req, res, next) => {
   if (err.type === 'entity.parse.failed') {
@@ -266,8 +335,13 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Internal server error' });
 });
 
+// ---------- চালু ----------
+
 const PORT = process.env.PORT || 3000;
+
 console.log('RAG min score:', MIN_SCORE, MIN_SCORE === 0 ? '(সতর্কতা: সীমা বন্ধ)' : '');
+console.log('Agent budget:', JSON.stringify(agentConfig));
+
 await connectDB();
 
 console.log('Loading embedding model...');

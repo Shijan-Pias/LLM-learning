@@ -6,15 +6,15 @@ const API_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const SORRY =
-  'দুঃখিত, এই মুহূর্তে উত্তর তৈরি করতে পারছি না। দয়া করে আবার চেষ্টা করুন।';
+const SORRY = 'দুঃখিত, এই মুহূর্তে উত্তর তৈরি করতে পারছি না। দয়া করে আবার চেষ্টা করুন।';
 
-export async function openStream(messages,tools, signal) {
+// Groq-এর সাথে stream সংযোগ খোলে। retry শুধু stream শুরুর আগে।
+export async function openStream(messages, tools, signal) {
   const body = {
     model: MODEL,
     messages,
     temperature: 0.2,
-    max_completion_tokens: 1500,
+    max_completion_tokens: 2000,
     stream: true,
   };
   if (tools?.length) {
@@ -43,6 +43,15 @@ export async function openStream(messages,tools, signal) {
 
     if (res.ok) return res;
 
+    // মডেল ভুল আকারের tool-চাওয়া পাঠালে Groq নিজেই ৪০০ দেয়: আবার চেষ্টা (সর্বোচ্চ ২ বার)
+    if (res.status === 400 && attempt < 2) {
+      const peek = await res.clone().json().catch(() => ({}));
+      if (/tool call validation failed/i.test(peek?.error?.message ?? '')) {
+        await sleep(300);
+        continue;
+      }
+    }
+
     const retryable = res.status === 429 || res.status >= 500;
     if (retryable && attempt < 3) {
       await sleep(1000 * 2 ** attempt);
@@ -54,8 +63,8 @@ export async function openStream(messages,tools, signal) {
   }
 }
 
-
-// লেখার টুকরো yield করে; tool-এর টুকরো `collected` তালিকায় জমায়
+// এক রাউন্ডের টুকরো পড়ে। লেখার টুকরো yield করে, tool-এর টুকরো `collected`-এ জমায়,
+// আর স্ট্রিমে usage এলে `stats.usage`-তে রাখে।
 export async function* readRound(res, collected, stats = {}) {
   const decoder = new TextDecoder();
   let buffer = '';
@@ -77,7 +86,8 @@ export async function* readRound(res, collected, stats = {}) {
       } catch {
         continue;
       }
-            const usage = json.usage ?? json.x_groq?.usage;
+
+      const usage = json.usage ?? json.x_groq?.usage;
       if (usage) stats.usage = usage;
 
       const delta = json.choices?.[0]?.delta;
@@ -96,7 +106,8 @@ export async function* readRound(res, collected, stats = {}) {
   }
 }
 
-export async function* streamWithTools({ system, messages, signal, maxRounds = 3,ctx = {} }) {
+// পুরনো, সরল সংস্করণ (Day 13)। chat-এ এখন streamAgent চলে, এটা শুধু পুরনো পরীক্ষার জন্য রাখা।
+export async function* streamWithTools({ system, messages, signal, maxRounds = 3, ctx = {} }) {
   const convo = [{ role: 'system', content: system }, ...messages];
   const toolList = getToolDefinitions(ctx);
 
@@ -112,13 +123,13 @@ export async function* streamWithTools({ system, messages, signal, maxRounds = 3
       .filter(Boolean)
       .map((c, i) => ({ ...c, id: c.id || `call_${round}_${i}` }));
 
-    if (calls.length === 0) return; // AI সরাসরি উত্তর দিয়েছে, শেষ
+    if (calls.length === 0) return;
 
     convo.push({ role: 'assistant', tool_calls: calls });
 
     for (const call of calls) {
       const name = call.function.name;
-      const out = await runTool(name, call.function.arguments,ctx);
+      const out = await runTool(name, call.function.arguments, ctx);
 
       yield { type: 'tool', round, name, ok: out.ok };
 

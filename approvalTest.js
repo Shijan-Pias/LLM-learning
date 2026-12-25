@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { connectDB } from './db.js';
-import { Order } from './models/Order.js';
+import { Order } from './models/order.js';
 import { PendingAction } from './models/PendingAction.js';
 import { proposeCancel, confirmAction, rejectAction } from './actions.js';
 

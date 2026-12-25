@@ -1,10 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { Order } from './models/order.js';
 import { PendingAction } from './models/PendingAction.js';
+import 'dotenv/config';
 
 export const CANCELLABLE = ['placed', 'packed'];
 
-const DEFAULT_TTL_MS = 10 * 60 * 1000;
+const DEFAULT_TTL_MS = Number(process.env.ACTION_TTL_MS) || 10 * 60 * 1000;
 const ORDER_ID_RE = /^ORD-\d{4}$/;
 const ACTION_ID_RE = /^[0-9a-f]{32}$/;
 
@@ -18,7 +19,12 @@ function publicAction(a) {
   return { id: a.actionId, type: a.type, summary: a.summary, expiresAt: a.expiresAt };
 }
 
-export async function proposeCancel(customerId, orderId, reason = '', { ttlMs = DEFAULT_TTL_MS } = {}) {
+export async function proposeCancel(
+  customerId,
+  orderId,
+  reason = '',
+  { ttlMs = DEFAULT_TTL_MS, maxPending = 5 } = {}
+) {
   if (!isId(customerId)) return { ok: false, code: 'login_required' };
   if (typeof orderId !== 'string' || !ORDER_ID_RE.test(orderId)) {
     return { ok: false, code: 'invalid_order_id' };
@@ -46,6 +52,12 @@ export async function proposeCancel(customerId, orderId, reason = '', { ttlMs = 
   if (existing) {
     return { ok: true, found: true, can_cancel: true, action: publicAction(existing), reused: true };
   }
+    const pendingCount = await PendingAction.countDocuments({
+    customerId,
+    status: 'pending',
+    expiresAt: { $gt: now },
+  });
+  if (pendingCount >= maxPending) return { ok: false, code: 'too_many_pending' };
 
   const action = await PendingAction.create({
     actionId: randomBytes(16).toString('hex'),

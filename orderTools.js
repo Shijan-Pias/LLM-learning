@@ -1,11 +1,58 @@
 import { z } from 'zod';
 import { Order } from './models/order.js';
 import { makeLimiter } from './rateLimit.js';
+import { proposeCancel } from './actions.js';
 
 const missCounter = makeLimiter({ windowMs: 10 * 60_000, max: 5 });
 const GetOrderArgs = z
   .object({ order_id: z.string().trim().regex(/^ORD-\d{4}$/) })
   .strict();
+
+  const CancelArgs = z
+  .object({
+    order_id: z.string().trim().regex(/^ORD-\d{4}$/),
+    reason: z.string().trim().max(200).optional(),
+  })
+  .strict();
+
+async function cancelOrder(args, ctx) {
+  // এক প্রশ্নে সর্বোচ্চ ১টা প্রস্তাব
+  if (Array.isArray(ctx.proposals) && ctx.proposals.length >= 1) {
+    return {
+      error:
+        'Only one action can be prepared at a time. Ask the customer to answer the confirmation card first.',
+    };
+  }
+
+  const out = await proposeCancel(ctx.customerId, args.order_id, args.reason ?? '');
+
+  if (!out.ok) {
+    if (out.code === 'too_many_pending') {
+      return {
+        error:
+          'There are too many requests waiting for confirmation. Ask the customer to answer them or wait for them to expire.',
+      };
+    }
+    return { error: 'Could not prepare the request' };
+  }
+
+  if (!out.found) return { found: false }; // নেই বা অন্যের: একই ফল
+  if (!out.can_cancel) {
+    return { found: true, can_cancel: false, status: out.status, note: 'This order can no longer be cancelled.' };
+  }
+
+  // actionId ও সারাংশ যায় শুধু UI-র পথে, AI-র কাছে না
+  ctx.proposals?.push(out.action);
+
+  return {
+    found: true,
+    can_cancel: true,
+    status: 'awaiting_customer_confirmation',
+    note:
+      'The order has NOT been cancelled yet. A confirmation card with Yes and No buttons has been shown to the customer. ' +
+      'Tell the customer to press Yes on the card to confirm, or No to keep the order. Do not say the order is cancelled.',
+  };
+}
 
 const GetMyOrdersArgs = z
   .object({ limit: z.number().int().min(1).max(10).default(5) })
@@ -89,9 +136,29 @@ export const orderToolDefinitions = [
       },
     },
   },
+    {
+    type: 'function',
+    function: {
+      name: 'cancel_order',
+      description:
+        "Prepare a cancellation request for one of the logged-in customer's own orders. " +
+        'This does NOT cancel anything: it shows the customer a confirmation card with Yes/No buttons, and the order is cancelled only if the customer presses Yes. ' +
+        'Call it only when the customer clearly asks to cancel a specific order. Only orders that are still placed or packed can be cancelled.',
+      parameters: {
+        type: 'object',
+        properties: {
+          order_id: { type: 'string', description: 'Order id, for example ORD-1006' },
+          reason: { type: ['string', 'null'], description: 'Short reason given by the customer (optional)' },
+        },
+        required: ['order_id'],
+        additionalProperties: false,
+      },
+    },
+  },
 ];
 
 export const orderTools = {
   get_my_orders: { schema: GetMyOrdersArgs, run: getMyOrders },
   get_order_status: { schema: GetOrderArgs, run: getOrderStatus },
+  cancel_order: { schema: CancelArgs, run: cancelOrder },
 };
