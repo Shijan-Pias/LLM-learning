@@ -14,6 +14,8 @@ import { IngestError } from './ingestText.js';
 import { verifyToken, signToken } from './auth.js';
 import { makeLimiter } from './rateLimit.js';
 import { confirmAction, rejectAction } from './actions.js';
+import { sanitizeAnswer } from './sanitizeOutput.js';
+import { logSecurity } from './security.js';
 
 const app = express();
 app.use(express.json({ limit: '10kb' }));
@@ -214,21 +216,29 @@ app.post('/chat/stream', async (req, res) => {
       return res.end();
     }
 
-    const cited = extractCitations(full, prep.chunks.length);
+        // আউটপুট পরিষ্কার: ছবি, লিঙ্ক, HTML বাদ (স্ট্রিম শেষে)
+    const safe = sanitizeAnswer(full);
+    if (safe.changed) {
+      logSecurity('output_sanitized', { user: customerId ?? 'guest', found: safe.found });
+      send({ replace: safe.text });
+    }
+
+    const cited = extractCitations(safe.text, prep.chunks.length);
     const st = endInfo?.stats ?? {};
     console.log(
       `turn: user=${customerId ?? 'guest'}, steps=${st.steps}, tools=${toolCount}, ` +
         `approvals=${proposals.length}, tokens=${st.tokens}${st.tokensEstimated ? '(est)' : ''}, ` +
-        `stop=${endInfo?.stopReason}, ${st.ms}ms`
+        `stop=${endInfo?.stopReason}, sanitized=${safe.changed}, ${st.ms}ms`
     );
 
     await appendMessages(
       sessionId,
-      [userMsg, { role: 'assistant', content: stripCitations(full) }],
+      [userMsg, { role: 'assistant', content: stripCitations(safe.text) }],
       customerId
     );
 
     send({ done: true, sessionId, cited, stopReason: endInfo?.stopReason ?? 'final' });
+    
     res.end();
   } catch (err) {
     if (controller.signal.aborted) return;

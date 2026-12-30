@@ -36,7 +36,9 @@ adminRouter.post('/documents', upload.single('file'), async (req, res, next) => 
     }
 
     const source = safeSourceName(req.file.originalname);
-    const result = await ingestDocument(source, req.file.buffer.toString('utf8'));
+        const result = await ingestDocument(source, req.file.buffer.toString('utf8'), {
+      force: req.query.force === '1',
+    });
     res.status(201).json(result);
   } catch (err) {
     next(err);

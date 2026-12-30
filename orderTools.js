@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { Order } from './models/order.js';
 import { makeLimiter } from './rateLimit.js';
 import { proposeCancel } from './actions.js';
+import { cleanField } from './sanitizeOutput.js';
 
 const missCounter = makeLimiter({ windowMs: 10 * 60_000, max: 5 });
 const GetOrderArgs = z
@@ -75,6 +76,7 @@ async function getMyOrders(args, ctx) {
 }
 
 async function getOrderStatus(args, ctx) {
+      items: o.items.map((i) => ({ name: cleanField(i.name), qty: i.qty })),
   const o = await Order.findOne({
     orderId: args.order_id,
     customerId: ctx.customerId,

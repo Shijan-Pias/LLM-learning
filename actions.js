@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { Order } from './models/order.js';
 import { PendingAction } from './models/PendingAction.js';
 import 'dotenv/config';
+import { cleanField } from './sanitizeOutput.js';
 
 export const CANCELLABLE = ['placed', 'packed'];
 
@@ -67,7 +68,7 @@ export async function proposeCancel(
     summary: {
       orderId,
       status: order.status,
-      items: order.items.map((i) => ({ name: i.name, qty: i.qty })),
+            items: order.items.map((i) => ({ name: cleanField(i.name), qty: i.qty })),
       totalBdt: order.totalBdt,
       city: order.city,
     },

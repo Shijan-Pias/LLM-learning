@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { makeLimiter } from './rateLimit.js';
 import { Product } from './models/Product.js';
 import { orderToolDefinitions, orderTools } from './orderTools.js';
+import { cleanField } from './sanitizeOutput.js';
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -29,9 +30,9 @@ async function findProducts(args) {
   const docs = await Product.find(filter).sort({ priceBdt: 1 }).limit(args.limit).lean();
 
   // শুধু যা ক্রেতার জানার, তাই। costBdt, _id কিছুই না।
-  return docs.map((p) => ({
-    name: p.name,
-    color: p.color,
+   return docs.map((p) => ({
+    name: cleanField(p.name),
+    color: cleanField(p.color, 20),
     price_bdt: p.priceBdt,
     sizes_in_stock: p.variants.filter((x) => x.stock > 0).map((x) => x.size),
   }));

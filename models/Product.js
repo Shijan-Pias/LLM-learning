@@ -10,7 +10,17 @@ const VariantSchema = new mongoose.Schema(
 
 const ProductSchema = new mongoose.Schema(
   {
-    name: { type: String, required: true, index: true },
+        name: {
+      type: String,
+      required: true,
+      index: true,
+      trim: true,
+      maxlength: 80,
+      validate: {
+        validator: (v) => !/https?:\/\/|www\.|\bsystem\s*:|ignore\s+(all|previous)|!\[/i.test(v),
+        message: 'Product name looks unsafe',
+      },
+    },
     color: { type: String, required: true, lowercase: true, trim: true },
     priceBdt: { type: Number, required: true, min: 0 },
     costBdt: { type: Number, required: true, min: 0 }, // অভ্যন্তরীণ, কখনও বাইরে যাবে না
