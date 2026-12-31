@@ -76,7 +76,7 @@ async function getMyOrders(args, ctx) {
 }
 
 async function getOrderStatus(args, ctx) {
-      items: o.items.map((i) => ({ name: cleanField(i.name), qty: i.qty })),
+   items: o.items.map((i) => ({ name: cleanField(i.name), qty: i.qty }))
   const o = await Order.findOne({
     orderId: args.order_id,
     customerId: ctx.customerId,

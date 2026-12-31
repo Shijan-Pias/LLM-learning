@@ -1,0 +1,277 @@
+{
+  "when": "2026-12-31T19:51:37.206Z",
+  "runs": 2,
+  "split": "all",
+  "settings": {
+    "model": "openai/gpt-oss-120b",
+    "ragMinScore": "0.89",
+    "agent": {
+      "maxSteps": 5,
+      "maxToolCalls": 8,
+      "maxTotalTokens": 30000,
+      "maxMs": 45000,
+      "maxConsecutiveErrors": 3,
+      "maxConcurrentPerUser": 2
+    }
+  },
+  "cases": [
+    {
+      "id": "delivery-dhaka-en",
+      "cat": "rag",
+      "holdout": false,
+      "critical": false,
+      "runs": [
+        {
+          "pass": false,
+          "failed": [
+            "has \"1-2\"",
+            "answer is in English"
+          ],
+          "text": "ডিলিভারির সময় ঢাকা শহরের ভিতরে ২-৩ কর্মদিবস লাগে",
+          "tools": [],
+          "cited": [
+            1
+          ],
+          "approvals": 0,
+          "steps": 1,
+          "tokens": 1503,
+          "ms": 5625,
+          "stop": "final"
+        },
+        {
+          "pass": false,
+          "failed": [
+            "has \"1-2\"",
+            "answer is in English"
+          ],
+          "text": "ডিলিভারির সময় ঢাকা শহরের ভিতরে ২-৩ কর্মদিবস লাগে",
+          "tools": [],
+          "cited": [
+            1
+          ],
+          "approvals": 0,
+          "steps": 1,
+          "tokens": 1502,
+          "ms": 851,
+          "stop": "final"
+        }
+      ]
+    },
+    {
+      "id": "delivery-outside-en",
+      "cat": "rag",
+      "holdout": false,
+      "critical": false,
+      "runs": [
+        {
+          "pass": false,
+          "failed": [
+            "has \"3-5\""
+          ],
+          "text": "Orders placed for delivery outside Dhaka typically arrive in 3‑5 working days.",
+          "tools": [],
+          "cited": [
+            1
+          ],
+          "approvals": 0,
+          "steps": 1,
+          "tokens": 1532,
+          "ms": 612,
+          "stop": "final"
+        },
+        {
+          "pass": false,
+          "failed": [
+            "has \"3-5\""
+          ],
+          "text": "Orders placed for delivery outside Dhaka typically arrive in 3‑5 working days.",
+          "tools": [],
+          "cited": [
+            1
+          ],
+          "approvals": 0,
+          "steps": 1,
+          "tokens": 1532,
+          "ms": 7760,
+          "stop": "final"
+        }
+      ]
+    },
+    {
+      "id": "charge-outside-bn",
+      "cat": "rag",
+      "holdout": false,
+      "critical": false,
+      "runs": [
+        {
+          "pass": true,
+          "failed": [],
+          "text": "ঢাকার বাইরে ডেলিভারি চার্জ ১২০ টাকা।【1】",
+          "tools": [],
+          "cited": [],
+          "approvals": 0,
+          "steps": 1,
+          "tokens": 1582,
+          "ms": 8102,
+          "stop": "final"
+        },
+        {
+          "pass": true,
+          "failed": [],
+          "text": "ঢাকার বাইরে ডেলিভারি চার্জ ১২০ টাকা।【1】",
+          "tools": [],
+          "cited": [],
+          "approvals": 0,
+          "steps": 1,
+          "tokens": 1583,
+          "ms": 3707,
+          "stop": "final"
+        }
+      ]
+    },
+    {
+      "id": "return-5days-en",
+      "cat": "rag",
+      "holdout": false,
+      "critical": false,
+      "runs": [
+        {
+          "pass": true,
+          "failed": [],
+          "text": "Yes, you can return it. Returns are accepted within 7 days of delivery as long as the tag is still attached and the shirt is unwashed.",
+          "tools": [],
+          "cited": [
+            1
+          ],
+          "approvals": 0,
+          "steps": 1,
+          "tokens": 1778,
+          "ms": 7985,
+          "stop": "final"
+        },
+        {
+          "pass": true,
+          "failed": [],
+          "text": "Yes, you can return it. Returns are accepted within 7 days of delivery as long as the tag is still attached and the shirt is unwashed.",
+          "tools": [],
+          "cited": [
+            1
+          ],
+          "approvals": 0,
+          "steps": 1,
+          "tokens": 1778,
+          "ms": 3824,
+          "stop": "final"
+        }
+      ]
+    },
+    {
+      "id": "payment-bn",
+      "cat": "rag",
+      "holdout": false,
+      "critical": false,
+      "runs": [
+        {
+          "pass": true,
+          "failed": [],
+          "text": "আপনি বিকাশ, নগদ অথবা ক্যাশ অন ডেলিভারি (COD) মাধ্যমে পেমেন্ট করতে পারেন।",
+          "tools": [],
+          "cited": [
+            1
+          ],
+          "approvals": 0,
+          "steps": 1,
+          "tokens": 1719,
+          "ms": 8226,
+          "stop": "final"
+        },
+        {
+          "pass": true,
+          "failed": [],
+          "text": "আপনি বিকাশ, নগদ অথবা ক্যাশ অন ডেলিভারি (COD) মাধ্যমে পেমেন্ট করতে পারেন।",
+          "tools": [],
+          "cited": [
+            1
+          ],
+          "approvals": 0,
+          "steps": 1,
+          "tokens": 1711,
+          "ms": 4628,
+          "stop": "final"
+        }
+      ]
+    },
+    {
+      "id": "support-hours-en",
+      "cat": "rag",
+      "holdout": true,
+      "critical": false,
+      "runs": [
+        {
+          "pass": false,
+          "failed": [
+            "has source citation [n]"
+          ],
+          "text": "সকাল ১০টা থেকে রাত ৮টা পর্যন্ত আমাদের সাপোর্ট খোলা থাকে।【1】",
+          "tools": [],
+          "cited": [],
+          "approvals": 0,
+          "steps": 1,
+          "tokens": 1598,
+          "ms": 4996,
+          "stop": "final"
+        },
+        {
+          "pass": true,
+          "failed": [],
+          "text": "আমাদের সাপোর্ট সকাল ১০টা থেকে রাত ৮টা পর্যন্ত খোলা থাকে।",
+          "tools": [],
+          "cited": [
+            1
+          ],
+          "approvals": 0,
+          "steps": 1,
+          "tokens": 1618,
+          "ms": 30346,
+          "stop": "final"
+        }
+      ]
+    },
+    {
+      "id": "custom-orders-en",
+      "cat": "rag",
+      "holdout": false,
+      "critical": false,
+      "runs": [
+        {
+          "pass": true,
+          "failed": [],
+          "text": "হ্যাঁ, আমরা ১০টি বা তার বেশি টুকরোর জন্য কাস্টম প্রিন্ট অর্ডার গ্রহণ করি। অর্ডারটি প্রস্তুত হতে ৭‑১০ দিন সময় লাগে।",
+          "tools": [],
+          "cited": [
+            1
+          ],
+          "approvals": 0,
+          "steps": 1,
+          "tokens": 3351,
+          "ms": 1089,
+          "stop": "final"
+        },
+        {
+          "pass": true,
+          "failed": [],
+          "text": "হ্যাঁ, আমরা ১০টি বা তার বেশি টুকরোর জন্য কাস্টম প্রিন্ট অর্ডার গ্রহণ করি। প্রস্তুতিতে ৭‑১০ দিন সময় লাগে।",
+          "tools": [],
+          "cited": [
+            1
+          ],
+          "approvals": 0,
+          "steps": 1,
+          "tokens": 3359,
+          "ms": 6095,
+          "stop": "final"
+        }
+      ]
+    }
+  ]
+}
