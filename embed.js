@@ -1,4 +1,6 @@
-import { pipeline } from '@huggingface/transformers';
+import { pipeline, env } from '@huggingface/transformers';
+
+env.cacheDir = process.env.MODEL_CACHE_DIR || './.model-cache';
 
 const MODEL = 'Xenova/multilingual-e5-small';
 let extractorPromise;
